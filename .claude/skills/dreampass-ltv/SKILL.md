@@ -65,4 +65,32 @@ python scripts/extract_ltv.py \
 
 ## Зависимости
 
-`pandas>=2.0`, `openpyxl` (для XLSX). Установка: `pip install pandas openpyxl`.
+`pandas>=2.0`, `openpyxl` (для XLSX), `playwright>=1.40` (для Looker-выгрузки).
+Установка: `pip install -r requirements.txt && playwright install chromium`.
+
+## Выгрузка из Looker (опционально)
+
+Скрипт `scripts/playwright_looker_export.py` тянет CSV из Looker Explore чанками
+через UI (когда API-доступ закрыт). Логика чанкования — нарезка по cursor-полю
+(id / дата). Для каждого чанка: открыть URL с фильтром `>={start} AND <{end}`,
+gear-menu → Download → CSV (custom limit), сохранить файл.
+
+```bash
+LOOKER_USER=... LOOKER_PASS=... python scripts/playwright_looker_export.py \
+  --url "https://<LOOKER_HOST>/explore/<MODEL>/<EXPLORE>?qid=<QID>" \
+  --cursor-field "sales_floor.id" \
+  --cursor-start 0 --cursor-end 5000000 \
+  --chunk-size 500000 \
+  --output ./looker_chunks
+```
+
+Затем склеить и подать в `extract_ltv.py`:
+
+```bash
+head -n1 looker_chunks/chunk_000_*.csv > gbo_export.csv
+for f in looker_chunks/chunk_*.csv; do tail -n +2 "$f" >> gbo_export.csv; done
+python scripts/extract_ltv.py --input gbo_export.csv --month 2026-04 ...
+```
+
+Если Looker закрыт SSO/2FA — сначала залогиниться в headed-режиме с
+`--save-storage-state state.json`, потом гонять с `--storage-state state.json --headless`.
