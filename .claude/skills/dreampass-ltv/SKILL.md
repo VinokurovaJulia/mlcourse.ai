@@ -92,5 +92,7 @@ for f in looker_chunks/chunk_*.csv; do tail -n +2 "$f" >> gbo_export.csv; done
 python scripts/extract_ltv.py --input gbo_export.csv --month 2026-04 ...
 ```
 
-Если Looker закрыт SSO/2FA — сначала залогиниться в headed-режиме с
-`--save-storage-state state.json`, потом гонять с `--storage-state state.json --headless`.
+Профиль Chromium (куки + localStorage + SSO-сессия) сохраняется автоматически
+в `~/.looker_playwright_profile` — повторно логиниться не нужно. Папку профиля
+можно изменить флагом `--profile-dir`. При первом запуске откройте без
+`--headless`, чтобы пройти SSO/2FA вручную; дальше уже можно `--headless`.

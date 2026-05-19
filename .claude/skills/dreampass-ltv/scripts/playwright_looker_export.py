@@ -6,7 +6,10 @@
 (например, sales_floor.id или дата заказа).
 
 Подход:
-1. Авторизация через storage_state (если есть) или форму login/password.
+1. Поднимаем Chromium с persistent profile (--profile-dir, по умолчанию
+   ~/.looker_playwright_profile) — куки, localStorage и SSO-сессия
+   сохраняются между запусками автоматически. Если профиль пустой или
+   сессия истекла — логинимся LOOKER_USER/LOOKER_PASS.
 2. Для каждого чанка i:
    - открыть base URL с добавленным фильтром по cursor_field:
        f[<cursor_field>]=>=<start>+AND+<<end>
@@ -27,7 +30,8 @@
     playwright install chromium
 
 Переменные окружения:
-    LOOKER_USER, LOOKER_PASS — креды (либо --storage-state для SSO).
+    LOOKER_USER, LOOKER_PASS — креды (нужны только при первом запуске
+    или после истечения сессии; дальше — переиспользуется профиль).
 
 Пример:
     python playwright_looker_export.py \\
@@ -76,11 +80,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cursor-start", type=int, default=0)
     p.add_argument("--cursor-end", type=int, default=5_000_000)
     p.add_argument("--chunk-size", type=int, default=500_000)
-    p.add_argument("--storage-state", type=Path, default=None,
-                   help="Путь к JSON со state-куками (для SSO/2FA). "
-                        "Если не задан — логинимся LOOKER_USER/LOOKER_PASS")
-    p.add_argument("--save-storage-state", type=Path, default=None,
-                   help="Сохранить storage_state после логина для повторного использования")
+    p.add_argument("--profile-dir", type=Path,
+                   default=Path("~/.looker_playwright_profile").expanduser(),
+                   help="Папка под persistent Chromium-профиль (куки, localStorage, "
+                        "SSO-сессия). Сохраняется автоматически между запусками. "
+                        "По умолчанию ~/.looker_playwright_profile")
     p.add_argument("--headless", action="store_true")
     p.add_argument("--slow-mo", type=int, default=0, help="Мс задержки между действиями (для отладки)")
     p.add_argument("--row-load-timeout", type=int, default=120_000,
@@ -162,19 +166,28 @@ async def run(args: argparse.Namespace) -> None:
     args.output.mkdir(parents=True, exist_ok=True)
     host = "{0.scheme}://{0.netloc}".format(urlparse(args.url))
 
-    async with async_playwright() as p:  # type: Playwright
-        browser = await p.chromium.launch(headless=args.headless, slow_mo=args.slow_mo)
-        ctx_kwargs = {"accept_downloads": True}
-        if args.storage_state and args.storage_state.exists():
-            ctx_kwargs["storage_state"] = str(args.storage_state)
-        ctx = await browser.new_context(**ctx_kwargs)
-        page = await ctx.new_page()
+    profile_dir = args.profile_dir
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    profile_existed = any(profile_dir.iterdir())
+    print(f"профиль: {profile_dir} ({'переиспользуем' if profile_existed else 'создаём новый'})")
 
-        if not args.storage_state or not args.storage_state.exists():
+    async with async_playwright() as p:  # type: Playwright
+        ctx = await p.chromium.launch_persistent_context(
+            user_data_dir=str(profile_dir),
+            headless=args.headless,
+            slow_mo=args.slow_mo,
+            accept_downloads=True,
+        )
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+
+        # Проверяем, авторизованы ли уже — открываем хост и смотрим редирект
+        await page.goto(host, wait_until="domcontentloaded")
+        await page.wait_for_load_state("networkidle", timeout=30_000)
+        if "/login" in page.url or "/auth" in page.url:
+            print("сессия не активна → логинимся")
             await login(page, host)
-            if args.save_storage_state:
-                await ctx.storage_state(path=str(args.save_storage_state))
-                print(f"storage_state saved → {args.save_storage_state}")
+        else:
+            print("сессия активна, логин не требуется")
 
         start = args.cursor_start
         chunk_idx = 0
@@ -202,9 +215,9 @@ async def run(args: argparse.Namespace) -> None:
             chunk_idx += 1
 
         await ctx.close()
-        await browser.close()
 
     print(f"\nГотово. CSV-чанки: {args.output.resolve()}")
+    print(f"Профиль сохранён: {profile_dir} (используется при следующем запуске)")
 
 
 def main() -> None:
