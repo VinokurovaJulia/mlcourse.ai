@@ -70,21 +70,35 @@ python scripts/extract_ltv.py \
 
 ## Выгрузка из Looker (опционально)
 
-Скрипт `scripts/playwright_looker_export.py` тянет CSV из Looker Explore чанками
-через UI (когда API-доступ закрыт). Логика чанкования — нарезка по cursor-полю
-(id / дата). Для каждого чанка: открыть URL с фильтром `>={start} AND <{end}`,
-gear-menu → Download → CSV (custom limit), сохранить файл.
+Скрипт `scripts/playwright_looker_export.py` тянет CSV из Looker Explore
+по периодам через UI. Спрашивает URL и диапазон дат интерактивно (либо
+принимает флагами), нарезает на под-периоды (день/неделя/месяц) и качает
+каждый отдельным CSV-файлом с лимитом 500k строк.
 
+**Интерактивный запуск:**
 ```bash
-LOOKER_USER=... LOOKER_PASS=... python scripts/playwright_looker_export.py \
+python scripts/playwright_looker_export.py
+# Looker URL: <вставить ссылку>
+# Поле даты в Looker [sales_floor.order_date]:
+# Дата начала YYYY-MM-DD: 2025-04-01
+# Дата конца YYYY-MM-DD: 2026-04-30
+# Шаг чанка [day/week/month] [month]:
+```
+
+**Со всеми флагами (для скриптования):**
+```bash
+python scripts/playwright_looker_export.py \
   --url "https://<LOOKER_HOST>/explore/<MODEL>/<EXPLORE>?qid=<QID>" \
-  --cursor-field "sales_floor.id" \
-  --cursor-start 0 --cursor-end 5000000 \
-  --chunk-size 500000 \
+  --date-field "sales_floor.order_date" \
+  --date-from 2025-04-01 --date-to 2026-04-30 \
+  --chunk-period month \
   --output ./looker_chunks
 ```
 
-Затем склеить и подать в `extract_ltv.py`:
+Если в каком-то чанке оказалось ровно 500k строк — печатается предупреждение
+«возможно усечение», тогда уменьшите `--chunk-period` (month → week → day).
+
+Затем склеить и подать в `extract_ltv.py` или `sales-trend`:
 
 ```bash
 head -n1 looker_chunks/chunk_000_*.csv > gbo_export.csv
